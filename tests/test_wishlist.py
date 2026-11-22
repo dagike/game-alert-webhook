@@ -68,3 +68,45 @@ def test_missing_key_raises():
 
 def test_empty_wishlist_needs_no_key():
     assert Wishlist([], "").fetch() == []
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    monkeypatch.setattr("gamealert.sources.wishlist.time.sleep", lambda s: None)
+
+
+@respx.mock
+def test_server_error_is_retried(no_wait):
+    lookup = respx.get(f"{API}/games/lookup/v1").mock(
+        side_effect=[
+            httpx.Response(521),
+            httpx.Response(200, json={"found": True, "game": {"id": GAMES["Hades"]}}),
+        ]
+    )
+    assert Wishlist([], "k").lookup("Hades") == GAMES["Hades"]
+    assert lookup.call_count == 2
+
+
+@respx.mock
+def test_server_error_raises_after_all_tries(no_wait):
+    lookup = respx.get(f"{API}/games/lookup/v1").mock(return_value=httpx.Response(521))
+    with pytest.raises(httpx.HTTPStatusError, match="521"):
+        Wishlist([], "k").lookup("Hades")
+    assert lookup.call_count == 3
+
+
+@respx.mock
+def test_client_error_is_not_retried(no_wait):
+    lookup = respx.get(f"{API}/games/lookup/v1").mock(return_value=httpx.Response(401))
+    with pytest.raises(httpx.HTTPStatusError):
+        Wishlist([], "k").lookup("Hades")
+    assert lookup.call_count == 1
+
+
+@respx.mock
+def test_timeout_is_retried(no_wait):
+    lookup = respx.get(f"{API}/games/lookup/v1").mock(
+        side_effect=[httpx.ConnectTimeout("slow"), httpx.Response(200, json={"found": False})]
+    )
+    assert Wishlist([], "k").lookup("Hades") is None
+    assert lookup.call_count == 2
