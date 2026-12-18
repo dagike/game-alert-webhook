@@ -24,11 +24,15 @@ def parse_epic(data: dict) -> list[Item]:
             for o in active
             if (o.get("discountSetting") or {}).get("discountPercentage") == 0
         ]
-        if not free_now or price.get("originalPrice", 0) <= 0 or price.get("discountPrice", 1) != 0:
+        paths = {c.get("path") for c in g.get("categories") or []}
+        # Always-free games have no price and no "freegames" category. Holiday mystery games have no price but the category.
+        has_price = price.get("originalPrice", 0) > 0
+        if not free_now or price.get("discountPrice", 1) != 0 or not (has_price or "freegames" in paths):
             continue
         offer = free_now[0]
         mappings = g.get("offerMappings") or []
-        slug = (mappings[0].get("pageSlug") if mappings else None) or g.get("productSlug") or g.get("urlSlug")
+        candidates = [mappings[0].get("pageSlug") if mappings else None, g.get("productSlug"), g.get("urlSlug")]
+        slug = next((c for c in candidates if c and c != "[]"), None)  # Epic uses "[]" as a placeholder
         images = [k["url"] for k in g.get("keyImages", []) if k.get("type") == "OfferImageWide"]
         end = offer.get("endDate", "")
         items.append(
@@ -37,7 +41,7 @@ def parse_epic(data: dict) -> list[Item]:
                 id=f"epic:{g['id']}:{end}",
                 title=g["title"],
                 url=f"https://store.epicgames.com/en-US/p/{slug}" if slug else "",
-                price=f"Free (was {price.get('fmtPrice', {}).get('originalPrice', '?')})",
+                price=f"Free (was {price.get('fmtPrice', {}).get('originalPrice', '?')})" if has_price else "Free",
                 end_date=end[:10],
                 image=images[0] if images else "",
                 note="Epic Games Store",
@@ -86,7 +90,10 @@ class FreeGames:
         try:
             r = self.client.get(EPIC_URL, params={"locale": "en-US", "country": self.country})
             r.raise_for_status()
-            items += parse_epic(r.json())
+            epic = parse_epic(r.json())
+            items += epic
+            if not epic:  # Epic always has a free game, so an empty list means the parser is out of date
+                self.warnings.append("Epic Games Store returned no free games (feed format may have changed)")
         except (httpx.HTTPError, ValueError) as exc:
             failures += 1
             self.warnings.append(f"Epic Games Store unavailable: {type(exc).__name__}: {exc}")

@@ -74,3 +74,20 @@ def test_all_free_game_sources_failing_raises():
     respx.get(GAMERPOWER_URL).mock(return_value=httpx.Response(503))
     with pytest.raises(RuntimeError):
         FreeGames().fetch()
+
+
+def test_epic_holiday_mystery_game():
+    items = parse_epic(load("epic_mystery.json"))
+    assert [i.title for i in items] == ["My Time at Sandrock"]  # Mystery Game 3 is not active yet
+    game = items[0]
+    assert game.url == "https://store.epicgames.com/en-US/p/my-time-at-sandrock"
+    assert game.price == "Free" and game.end_date == "2026-12-18"
+
+
+@respx.mock
+def test_epic_empty_result_is_a_warning():
+    respx.get(EPIC_URL).mock(return_value=httpx.Response(200, json={"data": {}}))
+    respx.get(GAMERPOWER_URL).mock(return_value=httpx.Response(201, json={"status": 0}))
+    source = FreeGames()
+    assert source.fetch() == []
+    assert len(source.warnings) == 1 and "no free games" in source.warnings[0]
